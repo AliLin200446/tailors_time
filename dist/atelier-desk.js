@@ -7,6 +7,7 @@ export function addAtelierDesk({scene,camera,host,radius}){
  const steel=new THREE.MeshStandardMaterial({color:0x98968a,roughness:.78,metalness:.28,vertexColors:true});
  const threadMaterial=new THREE.MeshStandardMaterial({color:0x932b19,roughness:1});
  const shadowMaterial=new THREE.MeshBasicMaterial({color:0x433c2c,transparent:true,opacity:.045,depthWrite:false});
+ let onTug=null;
  let invitation=true,invitationHover=false,dragX=0,dragY=0,tugAt=-Infinity,pull=0;
  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
  const add=(geometry,material,parent)=>{const m=new THREE.Mesh(geometry,material);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m};
@@ -100,6 +101,18 @@ export function addAtelierDesk({scene,camera,host,radius}){
   leftSpool.position.set(left+.12,y+.038,0);
   points[0]=[leftSpool.position.x-start,.038,.021];
   points.splice(1,0,[-.10,-.15,.007]);
+  const w=host.clientWidth,h=host.clientHeight,px=2*right/w;
+  const portrait=h>w,compact=portrait||right<4.35||h<500;
+  if(compact){
+   const u=portrait?Math.min(1,Math.max(.62,(h-w)/220)):1;
+   const y0=portrait?Math.max(bottom+92*px,-radius-.68*u):-1.06;
+   const x0=left+(portrait?.65:.12);
+   leftSpool.position.set(x0,y0,0);
+   loose.position.set(x0,y0,floor);
+   const tipX=portrait?-.58:-2.18,tipY=portrait?-2.49:-1.41;
+   threadSpan=tipX-x0;
+   points=[[0,0,.021],[.12,-.16,.006],[.54,-.15,.007],[.96,.12,.01],[.86,.39,.014],[.54,.32,.009],[.48,.07,.006],[.77,-.09,.005],[1.08,-.12,.006],[threadSpan,tipY-y0,.005]];
+  }
   const path=new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)),false,'centripetal');
   thread.geometry.dispose();thread.geometry=new THREE.TubeGeometry(path,120,.0042,5,false);threadBase=thread.geometry.attributes.position.array.slice();
   const shadowPath=new THREE.CatmullRomCurve3(points.map(([x,y])=>new THREE.Vector3(x+.008,y-.011,.0015)),false,'centripetal');
@@ -113,6 +126,26 @@ export function addAtelierDesk({scene,camera,host,radius}){
   pin.position.set(Math.min(right-.28,thimble.position.x+.58),bottom+.035,0);
   crossingPin.position.set(start+loop*.95,y-.04,0);
   nearSpoolPin.position.set(left+(y-.90<bottom+.20?1.15:.27),Math.max(bottom+.20,y-.90),0);
+  if(compact){
+   const {x,y}=loose.position;
+   anchor={x:x+.74,y:y-.22};threadTop=y+.41;
+   if(portrait){
+    const topRow=top-Math.max(.87, (126+parseFloat(getComputedStyle(host).paddingTop))*px);
+    thimble.position.set(right-.57,topRow,0);
+    rightSpool.position.set(right-1.29,topRow-.04,0);
+    crossingPin.position.set(right-1.92,topRow+.06,0);
+    nearSpoolPin.position.set(right-.49,-2.92,0);
+    pin.position.set(right-1.03,-3.16,0);
+   }else{
+    nearSpoolPin.position.set(left+.62,y+.72,0);
+    crossingPin.position.set(left+1.12,y+.06,0);
+    if(h<500){
+     thimble.position.set(right-1.55,bottom+1.1,0);
+     rightSpool.position.set(right-.93,bottom+.6,0);
+     pin.position.set(right-.45,bottom+.55,0);
+    }
+   }
+  }
   loose.visible=true;thimble.visible=true;pin.visible=outside(pin.position.x-.13,pin.position.y+.31,.08);
 
  }
@@ -137,8 +170,9 @@ export function addAtelierDesk({scene,camera,host,radius}){
   const toward=new THREE.Vector2(-loose.position.x-threadSpan,-loose.position.y).normalize();
   const xPull=directionValue(toward.x*pull+ (invitation?dragX:0)),yPull=directionValue(toward.y*pull-(invitation?dragY:0));
   function directionValue(value){return reduced.matches?0:value*pixel}
+  if(invitation&&onTug)onTug(xPull/pixel,-yPull/pixel);
   const a=thread.geometry.attributes.position.array,shadow=threadShadow.geometry.attributes.position.array;
-  for(let i=0;i<a.length;i+=3){const f=Math.max(0,Math.min(1,threadBase[i]/threadSpan)),weight=f**1.7,wave=bend*Math.sin(f*Math.PI);
+  for(let i=0;i<a.length;i+=3){const f=Math.max(0,Math.min(1,threadBase[i]/threadSpan)),weight=Math.sin(Math.PI*f)**2,wave=bend*Math.sin(f*Math.PI);
    a[i]=threadBase[i]+xPull*weight;a[i+1]=threadBase[i+1]+wave+yPull*weight;a[i+2]=threadBase[i+2]+wave*.15;
    shadow[i]=shadowBase[i]+xPull*weight;shadow[i+1]=shadowBase[i+1]+wave+yPull*weight;
   }
@@ -146,6 +180,7 @@ export function addAtelierDesk({scene,camera,host,radius}){
   highlight+=(shine-highlight)*Math.min(1,dt*12);if(shine===0&&highlight<.0001)highlight=0;steel.roughness=.78-.025*highlight;
  }
  return{layout,update,desk,
+  setTugListener(fn){onTug=fn},
   invite({hover=false,x=0,y=0}){if(invitation){invitationHover=hover;dragX=x;dragY=y}},
   activateInvitation(){if(!invitation)return;invitation=false;invitationHover=false;dragX=dragY=0;tugAt=performance.now()},
   invitationAnchor(){const rect=host.getBoundingClientRect();const project=(x,y)=>({x:(x-camera.left)/(camera.right-camera.left)*rect.width,y:(camera.top-y)/(camera.top-camera.bottom)*rect.height});return{end:project(anchor.x,anchor.y),top:project(0,threadTop).y}}

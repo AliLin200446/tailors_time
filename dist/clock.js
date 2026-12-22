@@ -1,3 +1,4 @@
+import {labelMoving} from './label.js';
 import {addThreadStart} from './start-thread.js';
 import {addAtelierDesk} from './atelier-desk.js';
 import {createAudioStart} from './audio-start.js';
@@ -8,12 +9,15 @@ import {addMaterialDetails,THREAD_COLOR} from './material-details.js';
 import {addTemporalBehavior} from './temporal-behavior.js';
 import {addMaterialResponse} from './material-response.js';
 const host=document.querySelector('#scene');
-const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setClearColor(0,0);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;host.appendChild(renderer.domElement);
+const mobile=matchMedia('(pointer:coarse)').matches;
+const canvas=document.createElement('canvas'),context=canvas.getContext('webgl2',{alpha:true,antialias:true});
+if(!context)throw Error('WebGL unavailable');
+const renderer=new THREE.WebGLRenderer({canvas,context,antialias:true,alpha:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1.75:2));renderer.setClearColor(0,0);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;host.appendChild(renderer.domElement);
 const scene=new THREE.Scene(),assembly=new THREE.Group();scene.add(assembly);
 const camera=new THREE.OrthographicCamera(-4,4,3,-3,.1,40);camera.position.z=12;
 scene.add(new THREE.AmbientLight(0xfff4de,2.55));
-const light=new THREE.DirectionalLight(0xfff8e8,1.05);light.position.set(-3,5,10);light.castShadow=true;light.shadow.mapSize.set(2048,2048);Object.assign(light.shadow.camera,{left:-4,right:4,top:4,bottom:-4});light.shadow.normalBias=.015;light.shadow.bias=-.0003;light.shadow.radius=3;scene.add(light);
+const light=new THREE.DirectionalLight(0xfff8e8,1.05);light.position.set(-3,5,10);light.castShadow=true;light.shadow.mapSize.setScalar(mobile?1536:2048);Object.assign(light.shadow.camera,{left:-4,right:4,top:4,bottom:-4});light.shadow.normalBias=.015;light.shadow.bias=-.0003;light.shadow.radius=3;scene.add(light);
 const ground=new THREE.Mesh(new THREE.PlaneGeometry(30,30),new THREE.ShadowMaterial({opacity:.065}));ground.position.z=-.3;ground.receiveShadow=true;scene.add(ground);
 let seed=1729;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
 const tau=Math.PI*2,R=2.68;const surface=(x,y)=>.22*Math.sqrt(Math.max(0,1-(x*x+y*y)/(R*R)));
@@ -78,31 +82,74 @@ let threadStart;
 const atelierDesk=addAtelierDesk({scene,camera,host,radius:R});
 function resize(){const w=host.clientWidth,h=host.clientHeight,aspect=w/h,available=Math.max(1,Math.min(w-20,h-20)),vertical=framingDiameter*h/available;renderer.setSize(w,h);camera.left=-vertical*aspect/2;camera.right=vertical*aspect/2;camera.top=vertical/2;camera.bottom=-vertical/2;camera.updateProjectionMatrix();atelierDesk.layout();threadStart?.layout()}new ResizeObserver(resize).observe(host);resize();
 // The first viewport gesture wakes one shared context before starting the mechanism.
-let audioContext,noiseBuffer;
+let audioContext,noiseBuffer,started=false,muted=false;
+const sound=document.querySelector('#sound');
+try{muted=localStorage.getItem('muted')==='true'}catch{}
+function displaySound(){sound.setAttribute('aria-pressed',String(!muted));sound.querySelector('span').textContent=muted?'Sound off':'Sound on'}
+displaySound();
+let soundRevision=0;
+sound.onclick=async()=>{
+ const revision=++soundRevision;
+ sound.classList.add('interactive');
+ muted=!muted;displaySound();
+ try{localStorage.setItem('muted',String(muted))}catch{}
+ if(started&&!muted){
+  const ready=audioStart.unlock();
+  const seam=sound.querySelector('.seam');
+  const stitches=seam.getAnimations().map(a=>a.finished);
+  try{await Promise.all([ready,...stitches])}catch{return}
+  if(revision===soundRevision&&!muted)playTick();
+ }
+};
+function begin(){
+ if(started)return;
+ releaseThread();started=true;prev=performance.now();threadStart.activate();playTick(.65);temporal.start(reduce);
+}
+function wake(){
+ if(muted)return begin();
+ audioStart.wake();
+ if(!started)setTimeout(begin,200);
+}
 const audioStart=createAudioStart({
  createContext:()=>new (window.AudioContext||window.webkitAudioContext)(),
  prepare:context=>{audioContext=context;noiseBuffer=context.createBuffer(1,Math.ceil(context.sampleRate*.04),context.sampleRate);const data=noiseBuffer.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*Math.exp(-i/(context.sampleRate*.006));},
- onStart:()=>{prev=performance.now();threadStart.activate();playTick(.65);temporal.start();},
+ onStart:begin,
  onFailure:()=>{if(['localhost','127.0.0.1','[::1]'].includes(location.hostname))console.warn('Clock audio unavailable; continuing visually.');}
 });
-threadStart=addThreadStart({desk:atelierDesk,wake:audioStart.wake,unlock:audioStart.unlock});
-for(const event of ['pointerdown','click','touchstart'])window.addEventListener(event,e=>{if(!threadStart.contains(e.target))audioStart.wake()},{passive:true,capture:true});
-function playTick(volume=1){if(!audioStart.audible||document.hidden)return;const t=audioContext.currentTime,noise=audioContext.createBufferSource(),filter=audioContext.createBiquadFilter(),gain=audioContext.createGain(),metal=audioContext.createOscillator(),metalGain=audioContext.createGain();noise.buffer=noiseBuffer;filter.type='bandpass';filter.frequency.value=1900;filter.Q.value=.65;gain.gain.setValueAtTime(.048*volume,t);gain.gain.exponentialRampToValueAtTime(.0001,t+.036);noise.connect(filter).connect(gain).connect(audioContext.destination);metal.type='sine';metal.frequency.setValueAtTime(3300,t);metal.frequency.exponentialRampToValueAtTime(2200,t+.024);metalGain.gain.setValueAtTime(.008*volume,t);metalGain.gain.exponentialRampToValueAtTime(.0001,t+.027);metal.connect(metalGain).connect(audioContext.destination);noise.start(t);metal.start(t);noise.stop(t+.04);metal.stop(t+.034);noise.onended=()=>{noise.disconnect();filter.disconnect();gain.disconnect()};metal.onended=()=>{metal.disconnect();metalGain.disconnect()}}
-function playSnip(){if(!audioStart.audible||document.hidden)return;const t=audioContext.currentTime;for(const [delay,frequency,volume]of[[0,1150,.03],[.021,2600,.017]]){const source=audioContext.createBufferSource(),filter=audioContext.createBiquadFilter(),gain=audioContext.createGain();source.buffer=noiseBuffer;filter.type='highpass';filter.frequency.value=frequency;gain.gain.setValueAtTime(volume,t+delay);gain.gain.exponentialRampToValueAtTime(.0001,t+delay+.031);source.connect(filter).connect(gain).connect(audioContext.destination);source.start(t+delay);source.stop(t+delay+.038);source.onended=()=>{source.disconnect();filter.disconnect();gain.disconnect()}}}
+// Keep every animation frame during capture and the 650ms tug plus its settling tail.
+let pulling=false,settleUntil=0;
+function releaseThread(){
+ if(!pulling)return;
+ pulling=false;
+ settleUntil=performance.now()+1000;
+}
+threadStart=addThreadStart({desk:atelierDesk,wake,unlock:()=>{
+ pulling=true;
+ if(!muted)audioStart.unlock();
+}});
+window.addEventListener('pointerup',releaseThread,true);
+window.addEventListener('pointercancel',releaseThread,true);
+window.addEventListener('blur',releaseThread);
+host.addEventListener('click',wake);
+function playTick(volume=1){if(muted||!audioStart.audible||document.hidden)return;const t=audioContext.currentTime,noise=audioContext.createBufferSource(),filter=audioContext.createBiquadFilter(),gain=audioContext.createGain(),metal=audioContext.createOscillator(),metalGain=audioContext.createGain();noise.buffer=noiseBuffer;filter.type='bandpass';filter.frequency.value=1900;filter.Q.value=.65;gain.gain.setValueAtTime(.048*volume,t);gain.gain.exponentialRampToValueAtTime(.0001,t+.036);noise.connect(filter).connect(gain).connect(audioContext.destination);metal.type='sine';metal.frequency.setValueAtTime(3300,t);metal.frequency.exponentialRampToValueAtTime(2200,t+.024);metalGain.gain.setValueAtTime(.008*volume,t);metalGain.gain.exponentialRampToValueAtTime(.0001,t+.027);metal.connect(metalGain).connect(audioContext.destination);noise.start(t);metal.start(t);noise.stop(t+.04);metal.stop(t+.034);noise.onended=()=>{noise.disconnect();filter.disconnect();gain.disconnect()};metal.onended=()=>{metal.disconnect();metalGain.disconnect()}}
+function playSnip(){if(muted||!audioStart.audible||document.hidden)return;const t=audioContext.currentTime;for(const [delay,frequency,volume]of[[0,1150,.03],[.021,2600,.017]]){const source=audioContext.createBufferSource(),filter=audioContext.createBiquadFilter(),gain=audioContext.createGain();source.buffer=noiseBuffer;filter.type='highpass';filter.frequency.value=frequency;gain.gain.setValueAtTime(volume,t+delay);gain.gain.exponentialRampToValueAtTime(.0001,t+delay+.031);source.connect(filter).connect(gain).connect(audioContext.destination);source.start(t+delay);source.stop(t+delay+.038);source.onended=()=>{source.disconnect();filter.disconnect();gain.disconnect()}}}
 const materialDetails=addMaterialDetails(assembly,surface,R,tickAngle(Math.floor(Date.now()/1000),80));
 const temporal=addTemporalBehavior({tapeGeometries,pins,minute,hour,needle,materialDetails,playContact:playTick,playSnip});
 const materialResponse=addMaterialResponse({host,camera,assembly,R,feltMaterial,fiberMaterial,tapeGeometries,steelMaterial:dark,scissors:[minute.group,hour.group],tapeModel,materialDetails});
 let activated=false;
 let prev=performance.now(),tickSecond=Math.floor(Date.now()/1000),tickStart=-Infinity;
-document.addEventListener('visibilitychange',()=>{if(document.hidden){audioContext?.suspend().catch(()=>{});temporal.skipCut();}else{tickSecond=Math.floor(Date.now()/1000);tickStart=-Infinity;if(audioContext)audioStart.wake();}});
-function animate(now){requestAnimationFrame(animate);if(document.hidden){prev=now;return}const dt=Math.min((now-prev)/1000,.04);prev=now;const ms=Date.now(),second=Math.floor(ms/1000),a=timeAngles(ms);
- // Freeze an unfinished intro if the browser interrupts audio.
- const running=(temporal.active||audioStart.canAdvance)?temporal.update(dt,a):false;
+document.addEventListener('visibilitychange',()=>{if(document.hidden){audioContext?.suspend().catch(()=>{});temporal.skipCut();}else{tickSecond=Math.floor(Date.now()/1000);tickStart=-Infinity;if(audioContext&&!muted)audioStart.unlock();}});
+function animate(now){requestAnimationFrame(animate);if(document.hidden){prev=now;return}if(mobile&&!labelMoving()&&!pulling&&now>=settleUntil&&now-prev<31&&(!started||activated)&&now-tickStart>140&&(!started||Math.floor(Date.now()/1000)===tickSecond))return;const dt=Math.max(0,Math.min((now-prev)/1000,.04));prev=now;const ms=Date.now(),second=Math.floor(ms/1000),a=timeAngles(ms);
+ const running=temporal.update(dt,a);
 materialResponse.update(dt,now,running);
  if(running){if(!activated){activated=true;tickSecond=second;tickStart=-Infinity;lastSecond=Math.floor(ms/60000)*60;}
  const adjacent=second===tickSecond+1,changed=second!==tickSecond;if(changed){tickSecond=second;tickStart=adjacent?now:-Infinity;if(adjacent&&second%60!==0)playTick();}
  const elapsed=now-tickStart;needle.rotation.z=tickAngle(tickSecond,elapsed);needle.position.z=.72;materialDetails.update(needle.rotation.z,dt);updateStitches(ms/1000);
  if(changed&&adjacent&&second%60===0)temporal.cut(stitchLayers.get(Math.floor(second/60)-1));
  const angle=(tickSecond%60)*tau/60,x=Math.sin(angle)*stitchRadius,y=Math.cos(angle)*stitchRadius;contact.position.set(x,y,surface(x,y)+.004);contact.material.opacity=elapsed<130?.22*Math.sin(Math.min(1,elapsed/130)*Math.PI):0;contact.scale.setScalar(1+.3*Math.sin(Math.min(1,elapsed/130)*Math.PI));}
- assembly.rotation.y+=(pointer.x*.052-assembly.rotation.y)*Math.min(dt*3,1);assembly.rotation.x+=(-pointer.y*.052-assembly.rotation.x)*Math.min(dt*3,1);atelierDesk.update(dt,now);renderer.render(scene,camera)}requestAnimationFrame(animate);
+ assembly.rotation.y+=(pointer.x*.052-assembly.rotation.y)*Math.min(dt*3,1);assembly.rotation.x+=(-pointer.y*.052-assembly.rotation.x)*Math.min(dt*3,1);atelierDesk.update(dt,now);renderer.render(scene,camera);
+ if(!host.classList.contains('ready')){
+  host.classList.add('ready');
+ }
+}requestAnimationFrame(animate);
 renderer.domElement.addEventListener('webglcontextlost',e=>e.preventDefault());renderer.domElement.addEventListener('webglcontextrestored',()=>location.reload());

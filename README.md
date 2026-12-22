@@ -56,3 +56,7 @@ Without this configuration, Vercel's static-site default serves the repository
 root. Since that directory has no `index.html`, `/` returns 404 even though
 `/dist/index.html` exists. The `.openai/hosting.json` configuration is for Sites
 and does not configure Vercel. No DNS or custom-domain changes are required.
+
+## Font
+
+Jost 400 (Latin subset from Fontsource) is bundled under the [SIL Open Font License 1.1](dist/Jost-OFL.txt).
